@@ -129,4 +129,8 @@ public class SeedQueueThread extends Thread {
     public void stopQueue() {
         this.running = false;
     }
+
+    public boolean isRunning() {
+        return this.running;
+    }
 }

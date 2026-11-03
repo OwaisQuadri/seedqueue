@@ -2,6 +2,7 @@ package me.contaria.seedqueue;
 
 import com.google.gson.JsonParseException;
 import me.contaria.seedqueue.compat.ModCompat;
+import me.contaria.seedqueue.filter.AASeedFilters;
 import me.contaria.seedqueue.debug.SeedQueueSystemInfo;
 import me.contaria.seedqueue.debug.SeedQueueWatchdog;
 import me.contaria.seedqueue.gui.MemoryWarningScreen;
@@ -412,6 +413,7 @@ public class SeedQueue implements ClientModInitializer {
             throw new RuntimeException("Failed to stop SeedQueue Thread!", e);
         }
         thread = null;
+        AASeedFilters.close();
 
         SeedQueueWatchdog.stop();
 

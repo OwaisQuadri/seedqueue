@@ -69,6 +69,25 @@ public class SeedQueueConfig implements SpeedrunConfig {
     @Config.Category("queue")
     public boolean resumeOnFilledQueue = false;
 
+    @Config.Category("aaFilter")
+    public boolean aaFilter = false;
+
+    @Config.Category("aaFilter")
+    @Config.Numbers.Whole.Bounds(min = 16, max = 2000)
+    public int aaOverworldRadius = 300;
+
+    @Config.Category("aaFilter")
+    @Config.Numbers.Whole.Bounds(min = 16, max = 1000)
+    public int aaNetherRadius = 250;
+
+    @Config.Category("aaFilter")
+    @Config.Numbers.Whole.Bounds(min = 16, max = 2000)
+    public int aaEndRadius = 500;
+
+    @Config.Category("aaFilter")
+    @Config.Numbers.Whole.Bounds(min = 1, max = 32)
+    public int aaFilterThreads = 4;
+
     @Config.Category("wall")
     public boolean useWall = true;
 

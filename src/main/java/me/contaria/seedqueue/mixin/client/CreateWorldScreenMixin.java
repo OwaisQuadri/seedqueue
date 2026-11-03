@@ -5,10 +5,13 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import me.contaria.seedqueue.SeedQueue;
 import me.contaria.seedqueue.SeedQueueException;
+import me.contaria.seedqueue.filter.AASeedFilters;
 import net.minecraft.client.Keyboard;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.screen.world.CreateWorldScreen;
+import net.minecraft.client.gui.screen.world.MoreOptionsDialog;
+import net.minecraft.world.gen.GeneratorOptions;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -65,5 +68,20 @@ public abstract class CreateWorldScreenMixin {
     )
     private boolean doNotEnableRepeatEventsInQueue(Keyboard keyboard, boolean repeatEvents) {
         return !SeedQueue.inQueue();
+    }
+
+    @WrapOperation(
+            method = "createLevel",
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lnet/minecraft/client/gui/screen/world/MoreOptionsDialog;getGeneratorOptions(Z)Lnet/minecraft/world/gen/GeneratorOptions;"
+            )
+    )
+    private GeneratorOptions filterAASeeds(MoreOptionsDialog dialog, boolean hardcore, Operation<GeneratorOptions> original) {
+        GeneratorOptions options = original.call(dialog, hardcore);
+        if (AASeedFilters.isEnabled()) {
+            return AASeedFilters.filter(options, hardcore);
+        }
+        return options;
     }
 }
