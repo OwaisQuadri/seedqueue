@@ -9,8 +9,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 
 public class AASeedHistoryTest {
     @Rule
@@ -28,6 +31,24 @@ public class AASeedHistoryTest {
         assertEquals(1, history.next());
         assertEquals(2, history.next());
         assertEquals(3, history.next());
+    }
+
+    @Test
+    public void malformedUtf8DiscardsPartialSeedsAndPreventsOverwriteAfterDiscovery() throws IOException {
+        Path file = this.folder.newFile().toPath();
+        byte[] original = new byte[16385];
+        Arrays.fill(original, (byte) '\n');
+        original[0] = '1';
+        original[original.length - 1] = (byte) 0xff;
+        Files.write(file, original);
+
+        AASeedHistory history = new AASeedHistory();
+        assertThrows(IOException.class, () -> history.load(file));
+        assertTrue(history.isEmpty());
+        assertTrue(history.add(1));
+        assertEquals(1, history.next());
+        history.save(file);
+        assertArrayEquals(original, Files.readAllBytes(file));
     }
 
     @Test

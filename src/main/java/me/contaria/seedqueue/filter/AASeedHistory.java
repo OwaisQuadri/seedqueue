@@ -15,6 +15,7 @@ import java.util.Set;
 final class AASeedHistory {
     private final Deque<Long> rotation = new ArrayDeque<>();
     private final Set<Long> known = new HashSet<>();
+    private boolean isSaveDisabled;
 
     boolean isEmpty() {
         return this.rotation.isEmpty();
@@ -49,10 +50,18 @@ final class AASeedHistory {
                 } catch (NumberFormatException ignored) {
                 }
             }
+        } catch (IOException e) {
+            this.rotation.clear();
+            this.known.clear();
+            this.isSaveDisabled = true;
+            throw e;
         }
     }
 
     void save(Path file) throws IOException {
+        if (this.isSaveDisabled) {
+            return;
+        }
         Files.createDirectories(file.getParent());
         Path temp = Files.createTempFile(file.getParent(), "aa-seeds", ".tmp");
         try {
