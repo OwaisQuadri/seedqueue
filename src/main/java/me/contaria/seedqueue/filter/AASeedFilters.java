@@ -1,30 +1,24 @@
 package me.contaria.seedqueue.filter;
 
+import com.mojang.serialization.JsonOps;
 import me.contaria.seedqueue.SeedQueue;
 import me.contaria.seedqueue.SeedQueueThread;
 import me.contaria.seedqueue.mixin.accessor.EndCityPieceAccessor;
 import me.contaria.seedqueue.mixin.accessor.StructureFeatureInvoker;
 import me.voidxwalker.autoreset.Atum;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.world.gen.GeneratorOptions;
+import org.jetbrains.annotations.Nullable;
 
-import java.util.List;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.OptionalLong;
-import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
-/**
- * Hooks the AA seed filter into SeedQueue's world creation.
- * Random seeds are checked on a few worker threads until one passes.
- */
 public final class AASeedFilters {
     public static final Object END_CITY_LOCK = new Object();
 
@@ -32,116 +26,165 @@ public final class AASeedFilters {
      * Give up after this many seeds so bad settings can't stall the queue forever.
      */
     private static final long MAX_ATTEMPTS = 50_000_000L;
+    private static AASeedFilters current;
 
-    private static final List<AASeedFilter> FILTERS = new CopyOnWriteArrayList<>();
-    private static final ThreadLocal<AASeedFilter> LOCAL_FILTER = ThreadLocal.withInitial(AASeedFilters::createFilter);
-    private static ExecutorService workers;
-    private static int workerCount;
+    private final SeedQueueThread owner;
+    private final Path file;
+    private final int threads;
+    private final AASeedHistory history = new AASeedHistory();
+    private final AtomicLong attempts = new AtomicLong();
+    private volatile boolean isRunning = true;
 
-    private AASeedFilters() {
+    private AASeedFilters(SeedQueueThread owner, @Nullable Path file, int threads) {
+        this.owner = owner;
+        this.file = file;
+        this.threads = threads;
+        if (file != null) {
+            try {
+                this.history.load(file);
+            } catch (IOException e) {
+                SeedQueue.LOGGER.warn("Failed to read AA seed history {}", file, e);
+            }
+        }
     }
 
     public static boolean isEnabled() {
-        return SeedQueue.config.aaFilter && SeedQueue.inQueue() && !Atum.isSetSeed();
+        if (!SeedQueue.inQueue()) {
+            return false;
+        }
+        if (!SeedQueue.config.aaFilter || Atum.isSetSeed()) {
+            close();
+            return false;
+        }
+        return true;
     }
 
-    /**
-     * Returns options with a seed that passes the filter. Runs on the SeedQueue thread and blocks until a seed is found.
-     */
-    public static GeneratorOptions filter(GeneratorOptions options, boolean hardcore) {
+    public static GeneratorOptions filter(GeneratorOptions options, boolean isHardcore) {
         AASeedFilter.Settings settings = new AASeedFilter.Settings(
                 SeedQueue.config.aaOverworldRadius,
                 SeedQueue.config.aaNetherRadius,
                 SeedQueue.config.aaEndRadius
         );
         int threads = Math.max(1, SeedQueue.config.aaFilterThreads);
-        ExecutorService executor = getWorkers(threads);
-
-        AtomicBoolean done = new AtomicBoolean();
-        AtomicLong attempts = new AtomicLong();
-        AtomicReference<AASeedFilter.Result> winner = new AtomicReference<>();
-        AtomicLong winningSeed = new AtomicLong();
-        AtomicReference<Throwable> failure = new AtomicReference<>();
-        CountDownLatch finished = new CountDownLatch(1);
-        long start = System.nanoTime();
-
-        for (int i = 0; i < threads; i++) {
-            executor.execute(() -> {
-                try {
-                    AASeedFilter filter = LOCAL_FILTER.get();
-                    while (!done.get()) {
-                        if (attempts.incrementAndGet() > MAX_ATTEMPTS) {
-                            if (done.compareAndSet(false, true)) {
-                                finished.countDown();
-                            }
-                            return;
-                        }
-                        long seed = ThreadLocalRandom.current().nextLong();
-                        AASeedFilter.Result result = filter.check(options, seed, settings);
-                        if (result.passed && done.compareAndSet(false, true)) {
-                            winningSeed.set(seed);
-                            winner.set(result);
-                            finished.countDown();
-                        }
-                    }
-                } catch (Throwable t) {
-                    failure.compareAndSet(null, t);
-                    if (done.compareAndSet(false, true)) {
-                        finished.countDown();
-                    }
-                }
-            });
+        GeneratorOptions normalized = options.withHardcore(isHardcore, OptionalLong.of(0));
+        Path file = historyFile(normalized, settings);
+        if (current == null || !current.isRunning || current.threads != threads || file == null || !file.equals(current.file)) {
+            close();
+            current = new AASeedFilters((SeedQueueThread) Thread.currentThread(), file, threads);
+            current.start(normalized, settings);
         }
-
         try {
-            while (!finished.await(50, TimeUnit.MILLISECONDS)) {
-                Thread thread = Thread.currentThread();
-                if (thread instanceof SeedQueueThread && !((SeedQueueThread) thread).isRunning()) {
-                    // SeedQueue is stopping and waits for this thread; this world gets thrown away anyway
-                    done.set(true);
-                    return options;
-                }
-            }
+            OptionalLong seed = current.next();
+            return seed.isPresent() ? options.withHardcore(isHardcore, seed) : options;
         } catch (InterruptedException e) {
-            done.set(true);
+            close();
             Thread.currentThread().interrupt();
             return options;
         }
-
-        if (failure.get() != null) {
-            SeedQueue.LOGGER.error("SeedQueue AA filter crashed, using an unfiltered seed.", failure.get());
-            return options;
-        }
-        AASeedFilter.Result result = winner.get();
-        if (result == null) {
-            SeedQueue.LOGGER.warn("SeedQueue AA filter: no seed passed in {} tries, using an unfiltered seed. Try larger radii.", MAX_ATTEMPTS);
-            return options;
-        }
-        long seed = winningSeed.get();
-        SeedQueue.LOGGER.info("SeedQueue AA filter: seed {} passed after {} tries in {} ms: {}",
-                seed, Math.min(attempts.get(), MAX_ATTEMPTS), (System.nanoTime() - start) / 1_000_000, result);
-        return options.withHardcore(hardcore, OptionalLong.of(seed));
     }
 
-    private static synchronized ExecutorService getWorkers(int threads) {
-        if (workers == null || workerCount != threads) {
-            if (workers != null) {
-                workers.shutdown();
-            }
-            AtomicInteger id = new AtomicInteger();
-            workers = Executors.newFixedThreadPool(threads, runnable -> {
-                Thread thread = new Thread(runnable, "SeedQueue AA Filter " + id.incrementAndGet());
-                thread.setDaemon(true);
-                thread.setPriority(Thread.MIN_PRIORITY);
-                return thread;
-            });
-            workerCount = threads;
+    @Nullable
+    private static Path historyFile(GeneratorOptions normalized, AASeedFilter.Settings settings) {
+        try {
+            String name = historyName(normalized, settings);
+            return FabricLoader.getInstance().getConfigDir().resolve("seedqueue-aa").resolve(name);
+        } catch (RuntimeException e) {
+            SeedQueue.LOGGER.warn("Cannot identify world settings, skipping AA seed history", e);
+            return null;
         }
-        return workers;
+    }
+
+    static String historyName(GeneratorOptions normalized, AASeedFilter.Settings settings) {
+        String json = GeneratorOptions.CODEC.encodeStart(JsonOps.INSTANCE, normalized).getOrThrow(false, error -> SeedQueue.LOGGER.warn(error)).toString();
+        UUID generator = UUID.nameUUIDFromBytes(json.getBytes(StandardCharsets.UTF_8));
+        return settings.overworldRadius + "-" + settings.netherRadius + "-" + settings.endRadius + "-" + generator + ".txt";
+    }
+
+    private synchronized OptionalLong next() throws InterruptedException {
+        while (this.owner.isRunning() && this.history.isEmpty() && this.isRunning) {
+            this.wait(50);
+        }
+        if (!this.owner.isRunning() || this.history.isEmpty()) {
+            return OptionalLong.empty();
+        }
+        return OptionalLong.of(this.history.next());
+    }
+
+    private void start(GeneratorOptions options, AASeedFilter.Settings settings) {
+        for (int i = 1; i <= this.threads; i++) {
+            Thread worker = new Thread(() -> this.search(options, settings), "SeedQueue AA Filter " + i);
+            worker.setDaemon(true);
+            worker.setPriority(Thread.MIN_PRIORITY);
+            worker.start();
+        }
+    }
+
+    private void search(GeneratorOptions options, AASeedFilter.Settings settings) {
+        try {
+            AASeedFilter filter = createFilter();
+            try {
+                while (this.isRunning && this.owner.isRunning()) {
+                    if (this.attempts.incrementAndGet() > MAX_ATTEMPTS) {
+                        this.checkLimit();
+                        continue;
+                    }
+                    long seed = ThreadLocalRandom.current().nextLong();
+                    AASeedFilter.Result result = filter.check(options, seed, settings);
+                    if (result.passed) {
+                        this.found(seed, result);
+                    }
+                }
+            } finally {
+                filter.close();
+            }
+        } catch (Throwable t) {
+            SeedQueue.LOGGER.error("SeedQueue AA filter crashed", t);
+            this.stop();
+        }
+    }
+
+    private synchronized void checkLimit() {
+        if (this.isRunning && this.history.isEmpty()) {
+            SeedQueue.LOGGER.warn("SeedQueue AA filter: no seed passed in {} tries, using an unfiltered seed. Try larger radii.", MAX_ATTEMPTS);
+            this.stop();
+        } else {
+            this.attempts.set(0);
+        }
+    }
+
+    private synchronized void found(long seed, AASeedFilter.Result result) {
+        if (this.isRunning && this.owner.isRunning() && this.history.add(seed)) {
+            SeedQueue.LOGGER.info("SeedQueue AA filter: seed {} passed after {} tries: {}", seed, this.attempts.getAndSet(0), result);
+            this.save();
+            this.notifyAll();
+        }
+    }
+
+    private void save() {
+        if (this.file != null && !this.history.isEmpty()) {
+            try {
+                this.history.save(this.file);
+            } catch (IOException e) {
+                SeedQueue.LOGGER.warn("Failed to save AA seed history {}", this.file, e);
+            }
+        }
+    }
+
+    private synchronized void stop() {
+        this.isRunning = false;
+        this.notifyAll();
+    }
+
+    public static void close() {
+        if (current != null) {
+            current.stop();
+            current.save();
+            current = null;
+        }
     }
 
     private static AASeedFilter createFilter() {
-        AASeedFilter filter = new AASeedFilter(
+        return new AASeedFilter(
                 (feature, generator, biomeSource, seed, random, chunkX, chunkZ, biome, pos, config) ->
                         ((StructureFeatureInvoker) feature).seedQueue$shouldStartAt(generator, biomeSource, seed, random, chunkX, chunkZ, biome, pos, config),
                 piece -> ((EndCityPieceAccessor) piece).seedQueue$getTemplate(),
@@ -154,26 +197,5 @@ public final class AASeedFilters {
                     }
                 }
         );
-        FILTERS.add(filter);
-        return filter;
-    }
-
-    /**
-     * Stops the worker threads and deletes their temp folders. Called when SeedQueue stops.
-     */
-    public static synchronized void close() {
-        if (workers != null) {
-            workers.shutdownNow();
-            try {
-                workers.awaitTermination(5, TimeUnit.SECONDS);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-            workers = null;
-        }
-        for (AASeedFilter filter : FILTERS) {
-            filter.close();
-        }
-        FILTERS.clear();
     }
 }
