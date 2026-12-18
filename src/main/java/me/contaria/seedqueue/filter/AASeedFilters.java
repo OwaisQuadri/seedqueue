@@ -1,5 +1,6 @@
 package me.contaria.seedqueue.filter;
 
+import com.google.common.util.concurrent.Uninterruptibles;
 import com.mojang.serialization.JsonOps;
 import me.contaria.seedqueue.SeedQueue;
 import me.contaria.seedqueue.SeedQueueThread;
@@ -15,7 +16,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.OptionalLong;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 
@@ -31,6 +34,7 @@ public final class AASeedFilters {
     private final SeedQueueThread owner;
     private final Path file;
     private final int threads;
+    private final CountDownLatch workersDone;
     private final AASeedHistory history = new AASeedHistory();
     private final AtomicLong attempts = new AtomicLong();
     private volatile boolean isRunning = true;
@@ -39,6 +43,7 @@ public final class AASeedFilters {
         this.owner = owner;
         this.file = file;
         this.threads = threads;
+        this.workersDone = new CountDownLatch(threads);
         if (file != null) {
             try {
                 this.history.load(file);
@@ -140,6 +145,8 @@ public final class AASeedFilters {
         } catch (Throwable t) {
             SeedQueue.LOGGER.error("SeedQueue AA filter crashed", t);
             this.stop();
+        } finally {
+            this.workersDone.countDown();
         }
     }
 
@@ -179,6 +186,9 @@ public final class AASeedFilters {
         if (current != null) {
             current.stop();
             current.save();
+            if (!Uninterruptibles.awaitUninterruptibly(current.workersDone, 5, TimeUnit.SECONDS)) {
+                SeedQueue.LOGGER.warn("Timed out waiting for AA filter workers to stop");
+            }
             current = null;
         }
     }
