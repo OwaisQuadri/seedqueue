@@ -88,6 +88,10 @@ public class SeedQueueConfig implements SpeedrunConfig {
     @Config.Numbers.Whole.Bounds(min = 1, max = 32)
     public int aaFilterThreads = 4;
 
+    @Config.Category("aaFilter")
+    @Config.Numbers.Whole.Bounds(min = 1, max = Integer.MAX_VALUE)
+    public int aaMaxSavedSeeds = 100;
+
     @Config.Category("wall")
     public boolean useWall = true;
 

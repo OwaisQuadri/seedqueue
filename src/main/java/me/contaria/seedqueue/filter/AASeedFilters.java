@@ -35,7 +35,7 @@ public final class AASeedFilters {
     private final Path file;
     private final int threads;
     private final CountDownLatch workersDone;
-    private final AASeedHistory history = new AASeedHistory();
+    private final AASeedHistory history = new AASeedHistory(SeedQueue.config.aaMaxSavedSeeds);
     private final AtomicLong attempts = new AtomicLong();
     private volatile boolean isRunning = true;
 
@@ -46,7 +46,9 @@ public final class AASeedFilters {
         this.workersDone = new CountDownLatch(threads);
         if (file != null) {
             try {
-                this.history.load(file);
+                if (this.history.load(file)) {
+                    this.save();
+                }
             } catch (IOException e) {
                 SeedQueue.LOGGER.warn("Failed to read AA seed history {}", file, e);
             }
