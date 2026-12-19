@@ -105,6 +105,8 @@
   "speedrunapi.config.seedqueue.option.aaNetherRadius.description": "Max nether blocks from spawn / 8 (where a portal at spawn leads) to the bastion and the fortress.",
   "speedrunapi.config.seedqueue.option.aaEndRadius": "End Radius",
   "speedrunapi.config.seedqueue.option.aaEndRadius.description": "Max blocks from the first end gateway's exit to an end city with a ship.",
+  "speedrunapi.config.seedqueue.option.aaMaxSavedSeeds": "Max Saved Seeds",
+  "speedrunapi.config.seedqueue.option.aaMaxSavedSeeds.description": "When the list is full, each new match replaces the earliest seed found. Replaying a seed does not change its age.",
   "speedrunapi.config.seedqueue.option.aaFilterThreads": "Filter Threads",
   "speedrunapi.config.seedqueue.option.aaFilterThreads.description": "How many threads check seeds at once. More threads find seeds faster but take CPU from world generation.",
   "speedrunapi.config.seedqueue.option.bypassWall": "Bypass Wall Screen",

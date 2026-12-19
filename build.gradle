@@ -15,6 +15,8 @@ repositories {
 }
 
 dependencies {
+	testImplementation 'junit:junit:4.13.2'
+
 	// To change the versions see the gradle.properties file
 	minecraft "com.mojang:minecraft:${project.minecraft_version}"
 	mappings "dev.tildejustin:yarn:${project.yarn_mappings}:v2"
