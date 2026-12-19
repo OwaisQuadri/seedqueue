@@ -13,7 +13,6 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 
 public class SeedQueueRestorableOptionWidget<T> extends AbstractButtonWidget implements ParentElement {
     private final SpeedrunOption<T> option;
@@ -39,11 +38,6 @@ public class SeedQueueRestorableOptionWidget<T> extends AbstractButtonWidget imp
                 screen.renderTooltip(matrices, TextUtil.translatable("seedqueue.menu.config.restoreDefault"), mouseX, mouseY);
             }
         });
-    }
-
-    @Override
-    public Optional<Element> hoveredElement(double mouseX, double mouseY) {
-        return ParentElement.super.hoveredElement(mouseX, mouseY);
     }
 
     @Override
@@ -79,16 +73,6 @@ public class SeedQueueRestorableOptionWidget<T> extends AbstractButtonWidget imp
     @Override
     public boolean charTyped(char chr, int keyCode) {
         return ParentElement.super.charTyped(chr, keyCode);
-    }
-
-    @Override
-    public void setInitialFocus(@Nullable Element element) {
-        ParentElement.super.setInitialFocus(element);
-    }
-
-    @Override
-    public void focusOn(@Nullable Element element) {
-        ParentElement.super.focusOn(element);
     }
 
     @Override
