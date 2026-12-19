@@ -8,6 +8,7 @@ import me.contaria.seedqueue.mixin.accessor.EndCityPieceAccessor;
 import me.contaria.seedqueue.mixin.accessor.StructureFeatureInvoker;
 import me.voidxwalker.autoreset.Atum;
 import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.MinecraftClient;
 import net.minecraft.world.gen.GeneratorOptions;
 import org.jetbrains.annotations.Nullable;
 
@@ -131,6 +132,7 @@ public final class AASeedFilters {
             AASeedFilter filter = createFilter();
             try {
                 while (this.isRunning && this.owner.isRunning()) {
+                    this.waitWhilePlaying();
                     if (this.attempts.incrementAndGet() > MAX_ATTEMPTS) {
                         this.checkLimit();
                         continue;
@@ -144,11 +146,19 @@ public final class AASeedFilters {
             } finally {
                 filter.close();
             }
+        } catch (InterruptedException e) {
+            this.stop();
         } catch (Throwable t) {
             SeedQueue.LOGGER.error("SeedQueue AA filter crashed", t);
             this.stop();
         } finally {
             this.workersDone.countDown();
+        }
+    }
+
+    private synchronized void waitWhilePlaying() throws InterruptedException {
+        while (this.isRunning && this.owner.isRunning() && !this.history.isEmpty() && MinecraftClient.getInstance().getServer() != null) {
+            this.wait(1000);
         }
     }
 
