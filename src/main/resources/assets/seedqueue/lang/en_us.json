@@ -28,6 +28,8 @@
   "seedqueue.menu.config.showAdvancedSettings.confirm.title": "Are you sure you want to enable Advanced Settings?",
   "seedqueue.menu.config.showAdvancedSettings.confirm.message": "Please only use these options if you know what they do or if you've been instructed to do so by someone who does!",
 
+  "seedqueue.menu.config.restoreDefault": "Restore default",
+
   "seedqueue.menu.keys": "Wall Keybindings",
   "seedqueue.menu.keys.configure": "Configure...",
   "seedqueue.menu.keys.primary": "Primary Key",

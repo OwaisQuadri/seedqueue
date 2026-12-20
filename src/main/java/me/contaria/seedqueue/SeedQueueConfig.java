@@ -5,6 +5,9 @@ import com.google.gson.JsonParseException;
 import com.google.gson.JsonPrimitive;
 import me.contaria.seedqueue.compat.ModCompat;
 import me.contaria.seedqueue.gui.config.SeedQueueKeybindingsScreen;
+import me.contaria.seedqueue.gui.config.SeedQueueNumberEntry;
+import me.contaria.seedqueue.gui.config.SeedQueueNumberTextFieldWidget;
+import me.contaria.seedqueue.gui.config.SeedQueueRestorableOptionWidget;
 import me.contaria.seedqueue.gui.config.SeedQueueWindowSizeWidget;
 import me.contaria.seedqueue.keybindings.SeedQueueKeyBindings;
 import me.contaria.seedqueue.keybindings.SeedQueueMultiKeyBinding;
@@ -29,9 +32,12 @@ import org.jetbrains.annotations.Nullable;
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Config class based on SpeedrunAPI, initialized on prelaunch.
@@ -46,6 +52,16 @@ public class SeedQueueConfig implements SpeedrunConfig {
     private static final int PROCESSORS = Runtime.getRuntime().availableProcessors();
 
     private static final boolean CAN_USE_WALL = ModCompat.HAS_WORLDPREVIEW && ModCompat.HAS_STANDARDSETTINGS && ModCompat.HAS_SODIUM;
+
+    private static final Set<String> RESTORABLE_OPTIONS = new HashSet<>(Arrays.asList(
+            "aaFilter",
+            "aaOverworldRadius",
+            "aaNetherRadius",
+            "aaEndRadius",
+            "aaFilterThreads",
+            "aaMaxSavedSeeds",
+            "isSelectionQueue"
+    ));
 
     @Config.Ignored
     public SpeedrunConfigContainer<?> container;
@@ -325,6 +341,12 @@ public class SeedQueueConfig implements SpeedrunConfig {
                     }))
                     .build();
         }
+        if (RESTORABLE_OPTIONS.contains(field.getName())) {
+            if (int.class.equals(field.getType())) {
+                return this.createNumberEntryOption(field, config, idPrefix);
+            }
+            return this.createRestorableToggleOption(field, config, idPrefix);
+        }
         if (WindowSize.class.equals(field.getType())) {
             return new SpeedrunConfigAPI.CustomOption.Builder<WindowSize>(config, this, field, idPrefix)
                     .fromJson((option, config_, configStorage, optionField, jsonElement) -> option.get().fromJson(jsonElement.getAsJsonObject()))
@@ -356,6 +378,44 @@ public class SeedQueueConfig implements SpeedrunConfig {
                     .build();
         }
         return SpeedrunConfig.super.parseField(field, config, idPrefix);
+    }
+
+    private SpeedrunOption<Integer> createNumberEntryOption(Field field, SpeedrunConfig config, String... idPrefix) {
+        Config.Numbers.Whole.Bounds bounds = field.getAnnotation(Config.Numbers.Whole.Bounds.class);
+        if (bounds == null) {
+            throw new IllegalStateException("Missing Bounds annotation on " + field.getName() + " config field!");
+        }
+        int min = (int) bounds.min();
+        int max = (int) bounds.max();
+        int defaultValue = (int) this.readDefault(field);
+        return new SpeedrunConfigAPI.CustomOption.Builder<Integer>(config, this, field, idPrefix)
+                .fromJson((option, config_, configStorage, optionField, jsonElement) -> option.set(SeedQueueNumberEntry.parseClamped(jsonElement.isJsonPrimitive() ? jsonElement.getAsString() : "", min, max, defaultValue)))
+                .createWidget((option, config_, configStorage, optionField) -> {
+                    SeedQueueNumberTextFieldWidget textField = new SeedQueueNumberTextFieldWidget(option, min, max, defaultValue);
+                    return new SeedQueueRestorableOptionWidget<>(option, defaultValue, textField, textField::showOptionValue);
+                })
+                .build();
+    }
+
+    private SpeedrunOption<Boolean> createRestorableToggleOption(Field field, SpeedrunConfig config, String... idPrefix) {
+        boolean defaultValue = (boolean) this.readDefault(field);
+        return new SpeedrunConfigAPI.CustomOption.Builder<Boolean>(config, this, field, idPrefix)
+                .createWidget((option, config_, configStorage, optionField) -> {
+                    ButtonWidget toggle = new ButtonWidget(0, 0, 125, 20, ScreenTexts.getToggleText(option.get()), button -> {
+                        option.set(!option.get());
+                        button.setMessage(ScreenTexts.getToggleText(option.get()));
+                    });
+                    return new SeedQueueRestorableOptionWidget<>(option, defaultValue, toggle, () -> toggle.setMessage(ScreenTexts.getToggleText(option.get())));
+                })
+                .build();
+    }
+
+    private Object readDefault(Field field) {
+        try {
+            return field.get(this);
+        } catch (IllegalAccessException e) {
+            throw new IllegalStateException("Failed to read the default value of " + field.getName() + "!", e);
+        }
     }
 
     /**
